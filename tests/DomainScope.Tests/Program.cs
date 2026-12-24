@@ -135,6 +135,71 @@ Check(enumCode == AssessmentController.ExitOk && File.Exists(enumCsv) &&
       "hostname,ip,rowType,shareName,shareType,shareFlags,status,detail,observedUtc" &&
       File.ReadLines(enumCsv).Count() == 1, "smb-enum writes header-only report for empty inventory");
 
+// 8. Auto discovery detects default domains and builds a bounded, deduplicated target plan.
+Check(AutoDiscovery.TryDetectDomains([], "Corp.Example.com", out var detectedLogin,
+          out var detectedDns, out var detectedError) &&
+      detectedLogin == "corp.example.com" && detectedDns == "corp.example.com" &&
+      detectedError is null, "auto default domain normalizes an explicit domain override");
+Check(!AutoDiscovery.TryDetectDomains([], "not a domain", out _, out _, out _),
+    "auto rejects an invalid domain override");
+var autoInterfaces = new List<LocalInterfaceInfo>
+{
+    new() { Interface = "Ethernet", Address = "10.10.0.5", PrefixLength = 24, Network = "10.10.0.0/24" },
+    new() { Interface = "Lab", Address = "192.168.5.7", PrefixLength = 16, Network = "192.168.0.0/16" }
+};
+var autoDcs = new List<DiscoveredHost>
+{
+    new() { Hostname = "dc01.corp.example.com", Ip = "10.10.0.10", Roles = ["dc"] }
+};
+var autoDnsHosts = new List<DiscoveredHost>
+{
+    new() { Hostname = "dc01.corp.example.com", Ip = "10.10.0.10", Roles = ["dns"] },
+    new() { Hostname = "dns2.corp.example.com", Ip = "10.10.0.11", Roles = ["dns"] }
+};
+var autoPlan = AutoTargetPlanner.Build(autoInterfaces, autoDcs, autoDnsHosts,
+    ["10.20.0.0/30"], includeLocalSubnet: true, maxHosts: 1024);
+Check(autoPlan.IsValid && autoPlan.Targets.Count == 508,
+    "auto plan enumerates bounded subnets, explicit CIDR and deduplicated hosts");
+Check(autoPlan.DomainControllerTargets == 1 && autoPlan.DnsTargets == 2 &&
+      autoPlan.LocalSubnetTargets == 506 && autoPlan.CidrTargets == 2,
+      "auto plan role counts are exact");
+Check(autoPlan.Targets.First(t => t.Ip == "10.10.0.10").Roles
+      .SequenceEqual(["dc", "dns", "subnet"]), "auto plan merges roles for the same IP");
+Check(autoPlan.Targets.Any(t => t.Ip == "10.10.0.5") == false,
+    "auto plan excludes the local interface address");
+Check(autoPlan.Targets.Any(t => t.Ip == "192.168.6.1") == false,
+    "auto plan limits a wide local interface subnet to its local /24");
+Check(autoPlan.Targets.Any(t => t.Ip == "10.20.0.1" && t.Roles.Contains("cidr")) &&
+      autoPlan.Targets.Any(t => t.Ip == "10.20.0.2" && t.Roles.Contains("cidr")) &&
+      autoPlan.Targets.Any(t => t.Ip == "10.20.0.0") == false,
+      "auto plan enumerates usable hosts from an explicit CIDR");
+var tooManyTargets = AutoTargetPlanner.Build(autoInterfaces, [], [], [], true, 100);
+Check(!tooManyTargets.IsValid && tooManyTargets.Error!.Contains("exceed"),
+    "auto plan rejects target sets over --max-hosts");
+var tooWideCidr = AutoTargetPlanner.Build([], [], [], ["10.20.0.0/16"], false, 512);
+Check(!tooWideCidr.IsValid && tooWideCidr.Error!.Contains("expands"),
+    "auto plan rejects an explicit CIDR wider than --max-hosts");
+
+// 9. Auto rejects invalid CIDR before discovery, and direct target enumeration writes its own report.
+var invalidAutoDir = Path.Combine(UniqueTempDir(), "auto");
+var invalidAutoStdout = new StringWriter();
+var invalidAutoStderr = new StringWriter();
+var invalidAutoCode = await AutoRecon.ExecuteAsync(invalidAutoDir, null, null, null,
+    ["10.300.0.0/24"], includeLocalSubnet: false, assumeYes: true, 1000, 10,
+    invalidAutoStdout, invalidAutoStderr);
+Check(invalidAutoCode == AssessmentController.ExitUsage && !Directory.Exists(invalidAutoDir),
+    "auto rejects invalid CIDR before touching the network or output directory");
+var directDir = UniqueTempDir();
+var directCsv = Path.Combine(directDir, "smb-enum.csv");
+var directStdout = new StringWriter();
+var directStderr = new StringWriter();
+var directCode = await SmbEnumerator.ExecuteTargetsAsync([], directCsv, directDir, "runtest",
+    "tester", 1000, 10, null, null, null, directStdout, directStderr);
+Check(directCode == AssessmentController.ExitOk && File.Exists(directCsv) &&
+      File.ReadLines(directCsv).Count() == 1 &&
+      File.Exists(Path.Combine(directDir, "audit.jsonl")),
+      "direct SMB target enumeration writes report and audit");
+
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 return failed == 0 ? 0 : 1;
 

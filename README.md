@@ -1,9 +1,10 @@
 ﻿# DomainScope
 
-DomainScope is a Windows CLI for validating approved assessment scope and recording metadata-only audit entries. Offline assessment never needs networking. The explicit `smb-probe` and `smb-enum` commands connect only to eligible asset rows declared in the manifest's inventory export, after both the hostname domain and IP CIDR pass scope validation.
+DomainScope is a Windows CLI for validating approved assessment scope and recording metadata-only audit entries. Offline assessment never needs networking. The explicit `smb-probe` and `smb-enum` commands connect only to eligible asset rows declared in the manifest's inventory export, after both the hostname domain and IP CIDR pass scope validation. The `auto` command detects the local IPv4/domain configuration, discovers domain controllers and DNS servers, plans a bounded SMB target list, asks for scope approval, and then runs the same share-enumeration logic.
 
 - `smb-probe` makes one bounded TCP connection attempt to port 445 per unique eligible target. It does not perform SMB authentication.
 - `smb-enum` negotiates SMB2, attempts one login (anonymous by default, or one operator-supplied account), lists share metadata, and attempts one tree connect per advertised share to record whether it was accepted. It does not follow DFS referrals, list directories, read or write files, search for credentials, or log passwords. Credential collection is out of scope.
+- `auto` reads local interface/DNS/domain settings through .NET networking APIs, optionally queries the AD `_ldap._tcp.dc._msdcs.<domain>` SRV record, adds configured DNS servers and a bounded local subnet target set, confirms the planned scope with the operator, and then runs the scoped SMB share enumeration. Automatic subnet enumeration is capped at the local `/24`; explicit `--cidr` ranges must fit within `--max-hosts`. It never lists directories, reads or writes files, searches for credentials, follows DFS referrals, or logs passwords.
 
 ## Portable build
 
@@ -16,9 +17,14 @@ The self-contained Windows x64 executable is `release/DomainScope.exe`. It inclu
 .\release\DomainScope.exe assess --manifest .\fixtures\sample\manifest.json --output .\assessment-output
 .\release\DomainScope.exe smb-probe --manifest .\fixtures\sample\manifest.json --output .\smb-probe.csv
 .\release\DomainScope.exe smb-enum --manifest .\fixtures\sample\manifest.json --output .\smb-enum.csv
+.\release\DomainScope.exe auto --output .\auto-output
 ```
 
 `validate` checks the manifest scope and confirms each declared input is a relative CSV or JSON file under the manifest directory. `assess` currently validates scope and writes metadata-only `audit.jsonl`; inventory import, findings, reports, database encryption, and graph export remain planned work.
+
+`auto` detects the local IPv4 interfaces, DNS servers and default domain (`--domain`, otherwise `USERDOMAIN`/`USERDNSDOMAIN`/interface DNS suffix), discovers domain controllers via the AD LDAP SRV record, and plans targets made up of discovered DCs, configured DNS servers, the local interface's `/24` subnet (unless `--no-subnet` is passed), and any explicit `--cidr` ranges. The target list is deduplicated, excludes the local interface address, and must fit within `--max-hosts` (default 512, maximum 4096). Each explicit CIDR must also fit within `--max-hosts`. The planned scope is displayed and requires interactive `[y/N]` approval, or `--yes` when standard input is redirected; otherwise the workflow stops before any SMB connection. It writes `discovery.json`, `smb-enum.csv` and `audit.jsonl` into the output directory.
+
+For `auto`, a username can be supplied with `--username`; the password comes from `--password-env`, or from an interactive masked prompt when run interactively. No `--password` flag exists. The password is used only for the SMB login and is never written to reports or audit logs.
 
 Both SMB commands require an `assets` CSV with `hostname` and `ip` columns. They probe only rows whose hostname belongs to an approved domain and whose IP belongs to an approved CIDR. CIDRs are never expanded and hostnames are never resolved to additional addresses. The default target cap is 512 unique host/IP pairs, with a hard maximum of 4096; a run stops before any connection if the cap would be exceeded. Metadata-only audit counts are written to `audit.jsonl` beside the report.
 

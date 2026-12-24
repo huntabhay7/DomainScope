@@ -22,38 +22,14 @@ public static class SmbEnumerator
         int timeoutMs, int maxHosts, string? domain, string? username, string? password,
         TextWriter stdout, TextWriter stderr)
     {
-        if (timeoutMs is < 100 or > 30000 || maxHosts is < 1 or > 4096)
+        if (ValidateOptions(timeoutMs, maxHosts, domain, username, password) is { } optionError)
         {
-            stderr.WriteLine("smb-enum requires --timeout-ms in 100..30000 and --max-hosts in 1..4096.");
-            return AssessmentController.ExitUsage;
-        }
-        if (!IsSafeLabel(domain, 256) || !IsSafeLabel(username, 256) ||
-            (string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password)))
-        {
-            stderr.WriteLine("smb-enum credentials require valid domain and username values.");
+            stderr.WriteLine(optionError);
             return AssessmentController.ExitUsage;
         }
 
         var runId = Guid.NewGuid().ToString("N");
-        var counts = new Dictionary<string, int>
-        {
-            ["rowsRead"] = 0,
-            ["invalidRows"] = 0,
-            ["outOfScopeRows"] = 0,
-            ["duplicateRows"] = 0,
-            ["eligibleTargets"] = 0,
-            ["enumerated"] = 0,
-            ["closed"] = 0,
-            ["timeout"] = 0,
-            ["negotiateFailed"] = 0,
-            ["authFailed"] = 0,
-            ["shareEnumFailed"] = 0,
-            ["protocolError"] = 0,
-            ["sharesEnumerated"] = 0,
-            ["sharesAccessible"] = 0,
-            ["sharesDenied"] = 0,
-            ["sharesOther"] = 0
-        };
+        var counts = InitializeCounts();
         var operatorName = "unknown";
         string? outputDirectory = null;
 
@@ -71,15 +47,12 @@ public static class SmbEnumerator
         try
         {
             outputPath = Path.GetFullPath(outputPath);
-            var directory = Path.GetDirectoryName(outputPath);
-            if (directory is null || !LocalFilePath.IsLocal(outputPath) ||
-                Path.GetFileName(outputPath).Equals("audit.jsonl", StringComparison.OrdinalIgnoreCase) ||
-                !LocalFilePath.IsLocal(Path.Combine(directory, "audit.jsonl")))
+            outputDirectory = Path.GetDirectoryName(outputPath);
+            if (outputDirectory is null || !IsValidReportPath(outputPath, outputDirectory))
             {
                 stderr.WriteLine("SMB enumeration requires local report and audit paths without links.");
                 return ExitIoError;
             }
-            outputDirectory = directory;
 
             manifestPath = Path.GetFullPath(manifestPath);
             if (!LocalFilePath.IsLocal(manifestPath))
@@ -104,9 +77,80 @@ public static class SmbEnumerator
             var rejection = SmbTargetSelector.SelectTargets(inventoryPath, scope, maxHosts, counts, targets);
             if (rejection is not null) return Reject(rejection);
 
+            return await RunTargetsAsync(targets, outputPath, outputDirectory, runId, operatorName,
+                timeoutMs, domain, username, password, counts, stdout, stderr);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return FailIo(outputDirectory, runId, operatorName, counts, stderr, ex);
+        }
+    }
+
+    /// <summary>
+    /// Runs share enumeration on an already-approved in-memory target list, such as the targets
+    /// approved by the auto-discovery workflow.
+    /// </summary>
+    public static async Task<int> ExecuteTargetsAsync(IReadOnlyList<SmbTarget> targets,
+        string outputPath, string auditDirectory, string runId, string operatorName,
+        int timeoutMs, int maxHosts, string? domain, string? username, string? password,
+        TextWriter stdout, TextWriter stderr)
+    {
+        if (ValidateOptions(timeoutMs, maxHosts, domain, username, password) is { } optionError)
+        {
+            stderr.WriteLine(optionError);
+            return AssessmentController.ExitUsage;
+        }
+        if (targets.Count > maxHosts)
+        {
+            stderr.WriteLine("SMB enumeration target count exceeds --max-hosts.");
+            return AssessmentController.ExitUsage;
+        }
+
+        string fullOutput;
+        string fullAuditDirectory;
+        try
+        {
+            fullOutput = Path.GetFullPath(outputPath);
+            fullAuditDirectory = Path.GetFullPath(auditDirectory);
+            if (!IsValidReportPath(fullOutput, fullAuditDirectory))
+            {
+                stderr.WriteLine("SMB enumeration requires local report and audit paths without links.");
+                return ExitIoError;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            stderr.WriteLine("SMB enumeration requires valid local report and audit paths.");
+            return ExitIoError;
+        }
+
+        var counts = InitializeCounts();
+        counts["rowsRead"] = targets.Count;
+        counts["eligibleTargets"] = targets.Count;
+        try
+        {
+            return await RunTargetsAsync(targets, fullOutput, fullAuditDirectory, runId, operatorName,
+                timeoutMs, domain, username, password, counts, stdout, stderr);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return FailIo(fullAuditDirectory, runId, operatorName, counts, stderr, ex);
+        }
+    }
+
+    private static async Task<int> RunTargetsAsync(IReadOnlyList<SmbTarget> targets, string outputPath,
+        string auditDirectory, string runId, string operatorName, int timeoutMs, string? domain,
+        string? username, string? password, Dictionary<string, int> counts, TextWriter stdout,
+        TextWriter stderr)
+    {
+        void Audit(string @event, string status, IReadOnlyList<string> reasons) =>
+            AuditLog.Append(auditDirectory, runId, operatorName, @event, status, reasons, counts);
+
+        try
+        {
             Audit("smb_enum_started", "accepted", []);
-            var options = new EnumerationOptions(timeoutMs, domain ?? string.Empty, username ?? string.Empty,
-                password ?? string.Empty);
+            var options = new EnumerationOptions(timeoutMs, domain ?? string.Empty,
+                username ?? string.Empty, password ?? string.Empty);
             var observations = new TargetObservation[targets.Count];
             using (var writer = new StreamWriter(new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write)))
             {
@@ -143,18 +187,73 @@ public static class SmbEnumerator
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            const string reason = "SMB enumeration could not access a local file or write the report or audit.";
-            if (outputDirectory is not null)
-            {
-                try { Audit("smb_enum_failed", "failed", [reason]); }
-                catch (Exception auditError) when (auditError is IOException or UnauthorizedAccessException or ArgumentException)
-                {
-                    // The audit may itself be unavailable. Do not expose file or row contents.
-                }
-            }
-            stderr.WriteLine(reason);
-            return ExitIoError;
+            return FailIo(auditDirectory, runId, operatorName, counts, stderr, ex);
         }
+    }
+
+    private static int FailIo(string? auditDirectory, string runId, string operatorName,
+        Dictionary<string, int> counts, TextWriter stderr, Exception ex)
+    {
+        const string reason = "SMB enumeration could not access a local file or write the report or audit.";
+        if (auditDirectory is not null)
+        {
+            try
+            {
+                AuditLog.Append(auditDirectory, runId, operatorName, "smb_enum_failed", "failed",
+                    [reason], counts);
+            }
+            catch (Exception auditError) when (auditError is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // The audit may itself be unavailable. Do not expose file or row contents.
+            }
+        }
+        if (ex is ArgumentException) stderr.WriteLine("SMB enumeration received an invalid local path.");
+        else stderr.WriteLine(reason);
+        return ExitIoError;
+    }
+
+    private static string? ValidateOptions(int timeoutMs, int maxHosts, string? domain,
+        string? username, string? password)
+    {
+        if (timeoutMs is < 100 or > 30000 || maxHosts is < 1 or > 4096)
+        {
+            return "smb-enum requires --timeout-ms in 100..30000 and --max-hosts in 1..4096.";
+        }
+        if (!IsSafeLabel(domain, 256) || !IsSafeLabel(username, 256) ||
+            (string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password)))
+        {
+            return "smb-enum credentials require valid domain and username values.";
+        }
+        return null;
+    }
+
+    private static Dictionary<string, int> InitializeCounts() => new()
+    {
+        ["rowsRead"] = 0,
+        ["invalidRows"] = 0,
+        ["outOfScopeRows"] = 0,
+        ["duplicateRows"] = 0,
+        ["eligibleTargets"] = 0,
+        ["enumerated"] = 0,
+        ["closed"] = 0,
+        ["timeout"] = 0,
+        ["negotiateFailed"] = 0,
+        ["authFailed"] = 0,
+        ["shareEnumFailed"] = 0,
+        ["protocolError"] = 0,
+        ["sharesEnumerated"] = 0,
+        ["sharesAccessible"] = 0,
+        ["sharesDenied"] = 0,
+        ["sharesOther"] = 0
+    };
+
+    private static bool IsValidReportPath(string outputPath, string auditDirectory)
+    {
+        if (Path.GetDirectoryName(outputPath) is null) return false;
+        if (Path.GetFileName(outputPath).Equals("audit.jsonl", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return LocalFilePath.IsLocal(outputPath) &&
+            LocalFilePath.IsLocal(Path.Combine(auditDirectory, "audit.jsonl"));
     }
 
     private static async Task<TargetObservation> ObserveAsync(SmbTarget target, EnumerationOptions options)

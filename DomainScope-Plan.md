@@ -1,6 +1,6 @@
 # DomainScope implementation plan
 
-**Goal** — Deliver a Windows executable that helps administrators review Active Directory (AD), DNS and SMB permissions using approved inventory exports. Assessment runs offline by default. Live networking is limited to explicit commands for eligible asset rows: `smb-probe` makes one bounded TCP/445 check, and `smb-enum` negotiates SMB2, attempts one anonymous or operator-supplied login, lists share metadata, and attempts one tree connect per advertised share. IP ranges only filter existing asset records; the commands do not expand ranges, resolve additional hosts, follow DFS referrals, enumerate directories, read or write files, search file contents, or collect credentials.
+**Goal** — Deliver a Windows executable that helps administrators review Active Directory (AD), DNS and SMB permissions using approved inventory exports. Assessment runs offline by default. Live networking is limited to explicit commands: `smb-probe` makes one bounded TCP/445 check for eligible asset rows, `smb-enum` negotiates SMB2, attempts one anonymous or operator-supplied login, lists share metadata, and attempts one tree connect per advertised share for eligible asset rows, and `auto` detects the local IPv4/domain/DNS configuration, discovers domain controllers, plans a bounded target list (local subnet capped at `/24`, explicit CIDRs limited by `--max-hosts`), requires operator scope approval, and then runs `smb-enum`. Manifest-scoped IP ranges only filter existing asset records and are never expanded. No command resolves additional hosts beyond DC discovery, follows DFS referrals, enumerates directories, reads or writes files, searches file contents, or collects credentials.
 
 ## Architecture
 
@@ -44,7 +44,7 @@ flowchart TD
 
 Require an in-scope asset for each share and a known share for each DLP finding. Exclude unresolved records from conclusions and count them in the coverage report. Never infer effective access from share permissions alone.
 
-Live SMB commands use only manifest assets. Passwords for optional authenticated share enumeration are supplied through an environment variable and are never written to output or audit. Directory listing, file reads/writes, DFS referral traversal, file-content credential searches, stealth operations and credential collection remain prohibited.
+Live SMB commands use only manifest assets, except `auto`, which builds its own bounded, deduplicated target list from local interface/DNS configuration, AD LDAP SRV domain-controller discovery, the local `/24` subnet (unless disabled), and explicit `--cidr` ranges capped by `--max-hosts`. `auto` displays the planned scope and requires explicit interactive approval or `--yes` before any SMB connection. Passwords for optional authenticated share enumeration are supplied through an environment variable or an interactive masked prompt and are never written to output or audit. Directory listing, file reads/writes, DFS referral traversal, file-content credential searches, stealth operations and credential collection remain prohibited.
 
 ## Implementation sequence
 
@@ -76,7 +76,7 @@ Repeat with a broken relationship reference. The report should identify incomple
 
 ## Release checklist
 
-- [ ] Verify offline assessment with networking disabled and verify `smb-probe` and `smb-enum` stay within approved asset/domain/CIDR scope, disable DFS referrals, make no file-content searches, and keep credentials out of reports and audit.
+- [ ] Verify offline assessment with networking disabled and verify `smb-probe`, `smb-enum` and `auto` stay within their approved/bounded scope, disable DFS referrals, make no file-content searches, and keep credentials out of reports and audit.
 - [ ] Test scope boundaries, malformed input, duplicates and missing sources.
 - [ ] Confirm a synthetic forbidden value never reaches logs, storage or reports.
 - [ ] Record the tested BloodHound CE version and attach import test results.
