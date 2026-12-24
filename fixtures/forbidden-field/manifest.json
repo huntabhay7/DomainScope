@@ -1,0 +1,11 @@
+{
+  "assessmentId": "FORBIDDEN-FIELD-01",
+  "operator": "reviewer",
+  "approvedDomains": ["corp.example.com"],
+  "cidrRanges": ["10.10.0.0/24"],
+  "inputFiles": {
+    "assets": "assets.csv"
+  },
+  "retentionDays": 30,
+  "evidenceSnippet": "SECRET_SNIPPET_DO_NOT_LEAK_9137"
+}

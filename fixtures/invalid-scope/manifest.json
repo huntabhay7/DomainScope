@@ -1,0 +1,10 @@
+{
+  "assessmentId": "INVALID-SCOPE-01",
+  "operator": "reviewer",
+  "approvedDomains": [],
+  "cidrRanges": ["10.10.0.5/24", "999.1.1.1/33"],
+  "inputFiles": {
+    "assets": "assets.csv"
+  },
+  "retentionDays": 0
+}

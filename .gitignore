@@ -1,0 +1,8 @@
+﻿**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+release/win-x64/
+release/sample-assessment/
+build-portable.ps1

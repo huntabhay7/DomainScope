@@ -1,0 +1,15 @@
+{
+  "assessmentId": "SAMPLE-2026-01",
+  "operator": "reviewer",
+  "approvedDomains": ["Corp.Example.com", "DMZ.Example.com"],
+  "cidrRanges": ["10.10.0.5/24", "10.20.0.0/24"],
+  "inputFiles": {
+    "assets": "assets.csv",
+    "dns": "dns.csv",
+    "directory": "directory.csv",
+    "gpo": "gpo.csv",
+    "smb": "smb.csv",
+    "dlp": "dlp.csv"
+  },
+  "retentionDays": 30
+}

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DomainScope.Cli/DomainScope.Cli.csproj" />
+    <Project Path="src/DomainScope.Core/DomainScope.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DomainScope.Tests/DomainScope.Tests.csproj" />
+  </Folder>
+</Solution>

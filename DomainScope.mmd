@@ -1,0 +1,23 @@
+flowchart TD
+    UI["Windows CLI or optional WPF interface"] --> Run["Assessment controller"]
+    Scope["Approved domains and CIDR ranges"] --> Run
+    Run --> Gate["Validate scope and allowed fields"]
+    A["Asset and DNS exports"] --> Gate
+    B["Directory and GPO exports"] --> Gate
+    C["SMB permissions and redacted DLP reports"] --> Gate
+    Gate -->|Accepted| Norm["Normalize records and resolve identities"]
+    Gate -->|Rejected counts| Audit["Local audit log"]
+    Run --> Audit
+    Norm --> Store[("Encrypted assessment database")]
+    Store --> Review["Review permissions and policy findings"]
+    Store --> Graph["Build supported directory relationships"]
+    Review --> Report["HTML, CSV and JSON reports"]
+    Graph --> Check{"Schema valid?"}
+    Check -->|Yes| Export["BloodHound import file"]
+    Check -->|No| Errors["Validation report"]
+    classDef input fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e
+    classDef output fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef warning fill:#fef3c7,stroke:#b45309,color:#78350f
+    class A,B,C,Scope input
+    class Report,Export output
+    class Errors,Check warning
