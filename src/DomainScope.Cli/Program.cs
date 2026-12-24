@@ -21,6 +21,10 @@ static async Task<int> Run(string[] args, TextWriter stdout, TextWriter stderr)
     {
         return await RunSmbProbe(args[1..], stdout, stderr);
     }
+    if (command == "smb-enum")
+    {
+        return await RunSmbEnum(args[1..], stdout, stderr);
+    }
     if (command is not ("validate" or "assess"))
     {
         PrintUsage(stderr);
@@ -131,6 +135,102 @@ static async Task<int> RunSmbProbe(string[] args, TextWriter stdout, TextWriter 
     return await SmbProbe.ExecuteAsync(manifest, output, timeoutMs, maxHosts, stdout, stderr);
 }
 
+static async Task<int> RunSmbEnum(string[] args, TextWriter stdout, TextWriter stderr)
+{
+    string? manifest = null;
+    string? output = null;
+    string? username = null;
+    string? domain = null;
+    string? passwordEnv = null;
+    var timeoutMs = 3000;
+    var maxHosts = 512;
+
+    for (var i = 0; i < args.Length; i++)
+    {
+        switch (args[i])
+        {
+            case "--manifest" when i + 1 < args.Length:
+                manifest = args[++i];
+                break;
+            case "--output" when i + 1 < args.Length:
+                output = args[++i];
+                break;
+            case "--username" when i + 1 < args.Length:
+                username = args[++i];
+                break;
+            case "--domain" when i + 1 < args.Length:
+                domain = args[++i];
+                break;
+            case "--password-env" when i + 1 < args.Length:
+                passwordEnv = args[++i];
+                break;
+            case "--timeout-ms" when i + 1 < args.Length:
+                if (!int.TryParse(args[++i], System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out timeoutMs))
+                {
+                    PrintUsage(stderr);
+                    return AssessmentController.ExitUsage;
+                }
+                break;
+            case "--max-hosts" when i + 1 < args.Length:
+                if (!int.TryParse(args[++i], System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out maxHosts))
+                {
+                    PrintUsage(stderr);
+                    return AssessmentController.ExitUsage;
+                }
+                break;
+            default:
+                PrintUsage(stderr);
+                return AssessmentController.ExitUsage;
+        }
+    }
+
+    if (string.IsNullOrWhiteSpace(manifest) || string.IsNullOrWhiteSpace(output))
+    {
+        PrintUsage(stderr);
+        return AssessmentController.ExitUsage;
+    }
+    if (passwordEnv is not null &&
+        (string.IsNullOrWhiteSpace(passwordEnv) || passwordEnv.Contains('=') ||
+         passwordEnv.Any(char.IsControl) || string.IsNullOrEmpty(username)))
+    {
+        PrintUsage(stderr);
+        return AssessmentController.ExitUsage;
+    }
+    if (domain is not null && string.IsNullOrEmpty(username))
+    {
+        PrintUsage(stderr);
+        return AssessmentController.ExitUsage;
+    }
+
+    string? password = null;
+    if (passwordEnv is not null)
+    {
+        password = Environment.GetEnvironmentVariable(passwordEnv);
+        if (password is null)
+        {
+            stderr.WriteLine("--password-env refers to an environment variable that is not set.");
+            return AssessmentController.ExitUsage;
+        }
+    }
+
+    if (!string.IsNullOrEmpty(username) && string.IsNullOrEmpty(domain) && username.Contains('\\'))
+    {
+        var parts = username.Split('\\', 2);
+        if (parts[0].Length == 0 || parts[1].Length == 0)
+        {
+            PrintUsage(stderr);
+            return AssessmentController.ExitUsage;
+        }
+        domain = parts[0];
+        username = parts[1];
+    }
+
+    return await SmbEnumerator.ExecuteAsync(manifest, output, timeoutMs, maxHosts,
+        domain, username, password, stdout, stderr);
+}
+
 static void PrintUsage(TextWriter writer)
 {
     writer.WriteLine("Usage:");
@@ -139,4 +239,7 @@ static void PrintUsage(TextWriter writer)
     writer.WriteLine("  domainscope assess   --manifest <path> --output <dir>");
     writer.WriteLine("  domainscope smb-probe --manifest <path> --output <csv> " +
                        "[--timeout-ms 100..5000] [--max-hosts 1..4096]");
+    writer.WriteLine("  domainscope smb-enum  --manifest <path> --output <csv> " +
+                       "[--timeout-ms 100..30000] [--max-hosts 1..4096]");
+    writer.WriteLine("      [--domain <name>] [--username <name>] [--password-env <var>]");
 }
