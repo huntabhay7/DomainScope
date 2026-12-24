@@ -1,6 +1,6 @@
 # DomainScope implementation plan
 
-**Goal** — Deliver a Windows executable that helps administrators review Active Directory (AD), DNS and SMB permissions using approved inventory exports. The first release runs offline. IP ranges filter existing asset records. The application performs no live scanning, stealth operations, file-content searches or credential collection.
+**Goal** — Deliver a Windows executable that helps administrators review Active Directory (AD), DNS and SMB permissions using approved inventory exports. Assessment runs offline by default. The explicit `smb-probe` command may make one bounded TCP connection attempt to port 445 for each eligible asset row. IP ranges filter existing asset records. The application performs no share or file-content searches, stealth operations or credential collection.
 
 ## Architecture
 
@@ -74,7 +74,7 @@ Repeat with a broken relationship reference. The report should identify incomple
 
 ## Release checklist
 
-- [ ] Verify offline execution with networking disabled.
+- [ ] Verify offline assessment with networking disabled and verify `smb-probe` stays within approved asset/domain/CIDR scope.
 - [ ] Test scope boundaries, malformed input, duplicates and missing sources.
 - [ ] Confirm a synthetic forbidden value never reaches logs, storage or reports.
 - [ ] Record the tested BloodHound CE version and attach import test results.

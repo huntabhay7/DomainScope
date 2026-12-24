@@ -16,7 +16,8 @@ public static class ScopeValidator
         ".csv", ".json"
     };
 
-    public static ValidationResult Validate(AssessmentManifest manifest, string manifestDirectory)
+    public static ValidationResult Validate(AssessmentManifest manifest, string manifestDirectory,
+        bool requireLocalInputs = false)
     {
         var errors = new List<string>();
 
@@ -88,6 +89,11 @@ public static class ScopeValidator
                 errors.Add($"inputFiles.{role} is not an existing relative CSV or JSON export.");
                 continue;
             }
+            if (requireLocalInputs && !LocalFilePath.IsLocal(fullPath))
+            {
+                errors.Add("inputFiles contains a non-local export or a filesystem link.");
+                continue;
+            }
             if (!inputFiles.TryAdd(role, fullPath))
             {
                 errors.Add("inputFiles contains a duplicate source role.");
@@ -129,7 +135,7 @@ public static class ScopeValidator
         return value;
     }
 
-    private static bool TryNormalizeDomain(string? value, out string normalized)
+    internal static bool TryNormalizeDomain(string? value, out string normalized)
     {
         normalized = string.Empty;
         if (string.IsNullOrWhiteSpace(value) || value.Length > 253)
